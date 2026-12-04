@@ -31,6 +31,15 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          # См. комментарий в джобе build: без явного пути ключ кеша совпадает
+          # с backend-джобой, и они затирают друг другу зависимости.
+          cache-dependency-path: |
+            android/build.gradle.kts
+            android/settings.gradle.kts
+            android/app/build.gradle.kts
+            android/gradle.properties
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Prepare signing keystore
         id: keystore
@@ -99,6 +108,17 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
+          # Ключ кеша setup-java считается по ВСЕМ **/*.gradle*, поэтому у этой
+          # джобы и у android он совпадал. Джоба android сохраняла кеш первой —
+          # без Spring-зависимостей, — и backend получал урезанный кеш, после
+          # чего докачивал Spring из сети и попадал в 429 от Maven Central.
+          # Явный путь разводит ключи: у каждой джобы свой кеш.
+          cache-dependency-path: |
+            build.gradle
+            settings.gradle
+            gradle.properties
+            bot/build.gradle
+            gradle/wrapper/gradle-wrapper.properties
 
       - name: Node 24
         uses: actions/setup-node@v5

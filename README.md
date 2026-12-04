@@ -90,6 +90,30 @@ CI запускается на пул-реквестах и на push в `master
 запускает: ветка рабочая, проверки идут в PR, а на `master` — повторно, уже как
 обязательное условие деплоя.
 
+### Зависимости и кеш
+
+Maven Central ограничивает частоту запросов и отвечает `HTTP 429` на общие
+egress-IP, с которых ходят GitHub-раннеры. Из-за этого сборка падала на
+`Could not resolve org.springframework.boot:spring-boot-buildpack-platform`.
+Поэтому в `settings.gradle` (и в `android/settings.gradle.kts`) первым
+репозиторием указано зеркало:
+
+```text
+https://maven-central.storage-download.googleapis.com/maven2
+```
+
+Это официальное зеркало Maven Central с идентичными артефактами (совпадают
+SHA-1); `mavenCentral()` оставлен запасным путём. Проверено на холодном кеше:
+все backend-зависимости скачиваются только с зеркала.
+
+Джобы `android` и `build` **не должны** делить один ключ кеша Gradle: `android`
+сохранял его первым, без Spring-зависимостей, и backend получал урезанный кеш,
+после чего докачивал Spring из сети. В `.github/workflows/ci.yml` у каждой
+джобы теперь свой `cache-dependency-path`, то есть свой ключ.
+
+Дополнительно в `gradle.properties` включены ретраи на случай разовых сбоев
+сети (`org.gradle.internal.repository.max.tentatives`).
+
 ## Android APK на сайте
 
 `bootRun`/`bootJar` также собирают APK и кладут его в `app.jar` — он раздаётся
