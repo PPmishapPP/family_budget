@@ -216,38 +216,104 @@ jobs:
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+
+          # Секреты вставляют руками, поэтому в них легко попадает мусор:
+          # пробел в конце хоста, \r от Windows, литеральные \n в ключе.
+          # Из-за этого ssh отваливался за 0 секунд, ещё до соединения с
+          # сервером, а настоящая причина глушилась через 2>/dev/null —
+          # в логе оставалась только общая фраза «нет доступа».
+          trim() {
+            printf '%s' "$1" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+          }
+
+          HOST="$(trim "${SSH_HOST:-}")"
+          SSH_LOGIN="$(trim "${SSH_USER:-}")"
+          PORT="$(trim "${SSH_PORT:-}")"
+          PORT="${PORT:-22}"
+
+          printf 'SSH: host=[%s] user=[%s] port=[%s]\n' "$HOST" "$SSH_LOGIN" "$PORT"
+          [ -n "$HOST" ] || { echo "::error::SSH_HOST пуст"; exit 1; }
+          [ -n "$SSH_LOGIN" ] || { echo "::error::SSH_USER пуст"; exit 1; }
+          case "$PORT" in
+            '' | *[!0-9]*) echo "::error::SSH_PORT должен быть числом, получено [$PORT]"; exit 1 ;;
+          esac
+
           install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
-          chmod 600 "$HOME/.ssh/deploy_key"
-          if [ -n "${SSH_KNOWN_HOSTS:-}" ]; then
-            printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          else
-            ssh-keyscan -H -p "${SSH_PORT:-22}" "$SSH_HOST" >> "$HOME/.ssh/known_hosts"
+          KEY="$HOME/.ssh/deploy_key"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$KEY"
+          chmod 600 "$KEY"
+
+          # Приводим ключ к каноническому виду: без \r и с настоящими
+          # переводами строк вместо литеральных «\n».
+          tr -d '\r' < "$KEY" | sed 's/\\n/\n/g' > "$KEY.norm"
+          chmod 600 "$KEY.norm"
+
+          # Если ключ скопирован одной строкой (без переводов), ssh его не
+          # читает. Собираем обратно: заголовок + тело по 70 символов.
+          if ! ssh-keygen -y -f "$KEY.norm" >/dev/null 2>&1; then
+            hdr='-----BEGIN OPENSSH PRIVATE KEY-----'
+            ftr='-----END OPENSSH PRIVATE KEY-----'
+            body="$(tr -d '\r\n' < "$KEY.norm" | sed -e "s/.*$hdr//" -e "s/$ftr.*//" | tr -d '[:space:]')"
+            if [ -n "$body" ]; then
+              {
+                printf '%s\n' "$hdr"
+                # fold не завершает последнюю строку переводом — добавляем,
+                # иначе END приклеится к телу и ключ останется битым.
+                printf '%s\n' "$(printf '%s' "$body" | fold -w 70)"
+                printf '%s\n' "$ftr"
+              } > "$KEY.fixed"
+              chmod 600 "$KEY.fixed"
+              mv "$KEY.fixed" "$KEY.norm"
+            fi
           fi
 
-          PORT="${SSH_PORT:-22}"
-          SSH="ssh -p $PORT -i $HOME/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes"
+          if ! ssh-keygen -y -f "$KEY.norm" >/dev/null 2>/tmp/key-error; then
+            echo "::error::SSH_PRIVATE_KEY не читается как приватный ключ: $(tr -d '\n' < /tmp/key-error)"
+            echo "Перевыпустите секрет: вставьте файл ключа целиком, включая строки BEGIN/END."
+            exit 1
+          fi
+          mv "$KEY.norm" "$KEY"
+
+          if [ -n "${SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          else
+            ssh-keyscan -H -p "$PORT" "$HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
+          fi
+
+          SSH_OPTS=(
+            -p "$PORT" -i "$KEY"
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o ConnectTimeout=15
+          )
 
           # Каждый деплой — свой файл в /tmp: повторный запуск не перетрёт
           # файл, который сейчас читает параллельный (или ручной) деплой.
           REMOTE_JAR="/tmp/family-budget-app-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jar"
           # Убираем файл при любом исходе, чтобы /tmp не забивался 55-МБ jar-ами.
           cleanup_remote() {
-            "$SSH" "$SSH_USER@$SSH_HOST" "rm -f '$REMOTE_JAR'" >/dev/null 2>&1 || true
+            ssh "${SSH_OPTS[@]}" "$SSH_LOGIN@$HOST" "rm -f '$REMOTE_JAR'" >/dev/null 2>&1 || true
           }
           trap cleanup_remote EXIT
 
-          if ! "$SSH" "$SSH_USER@$SSH_HOST" true 2>/dev/null; then
-            echo "::error::Нет доступа по SSH: проверьте SSH_HOST, SSH_USER, SSH_PORT, SSH_PRIVATE_KEY и SSH_KNOWN_HOSTS"
+          if ! ssh "${SSH_OPTS[@]}" "$SSH_LOGIN@$HOST" true 2>/tmp/ssh-error; then
+            echo "::error::Нет доступа по SSH ($SSH_LOGIN@$HOST:$PORT)"
+            echo 'Ответ ssh:'
+            sed 's/^/  /' /tmp/ssh-error
+            if grep -q 'Host key verification failed' /tmp/ssh-error; then
+              echo 'Хост-ключ в SSH_KNOWN_HOSTS не совпадает. Актуальный ключ сервера:'
+              ssh-keyscan -p "$PORT" "$HOST" 2>/dev/null | sed 's/^/  /' || true
+            fi
             exit 1
           fi
 
-          scp -P "$PORT" -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            dist/app.jar "$SSH_USER@$SSH_HOST:$REMOTE_JAR"
+          scp -P "$PORT" -i "$KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ConnectTimeout=15 \
+            dist/app.jar "$SSH_LOGIN@$HOST:$REMOTE_JAR"
 
           # Скрипт сам раскладывает релиз, переключает симлинк, ждёт health
           # и откатывается на предыдущий релиз при неудаче.
-          "$SSH" "$SSH_USER@$SSH_HOST" "sudo -n family-budget-deploy '$REMOTE_JAR'"
+          ssh "${SSH_OPTS[@]}" "$SSH_LOGIN@$HOST" "sudo -n family-budget-deploy '$REMOTE_JAR'"
 
       - name: 'Проверить прод снаружи'
         env:
