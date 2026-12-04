@@ -179,6 +179,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: build
+    # Без explicit if здесь действует неявный success(), который смотрит на ВСЕХ
+    # предков, включая apk. При автодеплое apk пропускается (он только для ручного
+    # запуска), и этот пропуск «протекал» сюда — деплой молча скипался, хотя build
+    # был зелёным. Условие должно смотреть только на build.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     environment: production
     steps:
       - name: 'Скачать jar'

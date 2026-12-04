@@ -86,6 +86,10 @@ CI (GitHub Actions) собирает SPA, запускает тесты и пу�
 artifact: [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Deploy берёт
 именно этот артефакт — что протестировано, то и выкатывается.
 
+CI запускается на пул-реквестах и на push в `master`. Push в `dev` CI не
+запускает: ветка рабочая, проверки идут в PR, а на `master` — повторно, уже как
+обязательное условие деплоя.
+
 ## Android APK на сайте
 
 `bootRun`/`bootJar` также собирают APK и кладут его в `app.jar` — он раздаётся
