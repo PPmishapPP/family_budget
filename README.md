@@ -83,7 +83,8 @@ cd ..
 ```
 
 CI (GitHub Actions) собирает SPA, запускает тесты и публикует `app.jar` как
-artifact: [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+artifact: [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Deploy берёт
+именно этот артефакт — что протестировано, то и выкатывается.
 
 ## Android APK на сайте
 
@@ -131,16 +132,22 @@ keytool -genkeypair -v -keystore family-budget-release.jks -alias family-budget 
 Прод — `mishapp.ru`: Nginx (TLS) → Spring Boot под systemd → нативный
 PostgreSQL. Docker на сервере не используется.
 
-Полный runbook: [`deploy/README.md`](deploy/README.md). Кратко:
+Полный runbook: [`deploy/README.md`](deploy/README.md). Кратко: локально
 
 ```bash
-scp -C bot/build/libs/app.jar root@mishapp.ru:/opt/family-budget/incoming/app.jar
-ssh root@mishapp.ru "family-budget-deploy /opt/family-budget/incoming/app.jar"
+scp -C bot/build/libs/app.jar root@mishapp.ru:/tmp/family-budget-app.jar
+ssh root@mishapp.ru "family-budget-deploy /tmp/family-budget-app.jar"
 ```
 
 Скрипт деплоя хранит релизы, переключает симлинк, проверяет
-`/actuator/health` и откатывается при ошибке. Автодеплой — workflow
-[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
+`/actuator/health` и откатывается при ошибке.
+
+Автодеплой — [`deploy.yml`](.github/workflows/deploy.yml): каждый зелёный прогон
+CI на `master` выкатывает **тот же** собранный и проверенный `app.jar`
+(артефакт CI), без пересборки. Ручной запуск workflow **Deploy** — запасной путь
+для произвольной ветки/тега. Деплой идёт по SSH отдельным пользователем
+`deploy` с правом `sudo` ровно на `family-budget-deploy` (настраивается
+`deploy/install-server.sh`), секреты — `SSH_*` и `ANDROID_KEYSTORE_*`.
 
 ### Конфигурация
 

@@ -41,6 +41,16 @@ deploy/env
 /family_budget.tar
 /bot/src/main/resources/application.properties
 
+### Ключи деплоя (никогда не коммитить приватную часть) ###
+*-deploy
+*_deploy
+deploy-key
+deploy-key.pub
+id_ed25519
+id_rsa
+*.pem
+!*.pem.example
+
 ### OS ###
 .DS_Store
 

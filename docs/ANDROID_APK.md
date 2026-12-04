@@ -148,11 +148,17 @@ curl -sI https://mishapp.ru/download/family-budget.apk | head -1
 
 ## 6. GitHub Actions: секреты
 
-В workflow **CI** отдельная job `android` собирает подписанный release APK и
-вкладывает его в `app.jar`. Если секретов нет — CI собирает debug-вариант.
+Workflow **CI** (`push` в `dev`/`master` и все PR) отдельной job `android`
+собирает подписанный release APK и вкладывает его в `app.jar`; без секретов
+собирается debug-вариант. Если тесты или сборка красные, workflow падает — и
+деплой не запускается.
 
-Workflow **Deploy** требует все четыре секрета: без них деплой падает, чтобы на
-сайте не оказалось битой ссылки.
+Workflow **Deploy** запускается автоматически, когда CI на `master` завершился
+успешно, и берёт из CI готовый `app.jar` (артефакт `app-jar`), а не собирает
+заново. Ручной запуск (`workflow_dispatch`) собирает jar сам и требует все
+четыре секрета подписи: без них деплой падает, чтобы на сайте не оказалось
+битой ссылки. Перед выкладкой Deploy проверяет, что в jar есть
+`static/index.html` и `static/download/family-budget.apk`.
 
 | Секрет | Значение |
 |---|---|
