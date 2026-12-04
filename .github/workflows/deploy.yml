@@ -36,12 +36,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.DEPLOY_REF }}
 
       - name: Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -80,7 +80,7 @@ jobs:
           ./gradlew :app:assembleRelease --no-daemon
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deploy-apk
           path: android/app/build/outputs/apk/release/app-release.apk
@@ -100,7 +100,7 @@ jobs:
           || (github.event.workflow_run.event == 'push'
               && github.event.workflow_run.conclusion == 'success'))
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.DEPLOY_REF }}
 
@@ -108,7 +108,7 @@ jobs:
 
       - name: 'Скачать проверенный jar из CI'
         if: github.event_name == 'workflow_run'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: app-jar
           path: dist
@@ -118,7 +118,7 @@ jobs:
 
       - name: Java 25
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
@@ -126,7 +126,7 @@ jobs:
 
       - name: Node 24
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
@@ -134,7 +134,7 @@ jobs:
 
       - name: 'Скачать APK для упаковки в jar'
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: deploy-apk
           path: android/app/build/outputs/apk/release
@@ -148,7 +148,9 @@ jobs:
 
       - name: Build jar
         if: github.event_name == 'workflow_dispatch'
-        run: ./gradlew :bot:bootJar -PskipWebBuild -PskipApkBuild --no-daemon -x test
+        run: |
+          chmod +x gradlew
+          ./gradlew :bot:bootJar -PskipWebBuild -PskipApkBuild --no-daemon -x test
 
       - name: 'Собрать jar в dist/'
         if: github.event_name == 'workflow_dispatch'
@@ -166,7 +168,7 @@ jobs:
             || { echo "::error::В jar нет подписанного APK — /download/family-budget.apk отдал бы 404"; exit 1; }
 
       - name: Upload jar
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deploy-jar
           path: dist/app.jar
@@ -180,7 +182,7 @@ jobs:
     environment: production
     steps:
       - name: 'Скачать jar'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: deploy-jar
           path: dist
@@ -221,22 +223,26 @@ jobs:
           PORT="${SSH_PORT:-22}"
           SSH="ssh -p $PORT -i $HOME/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes"
 
+          # Каждый деплой — свой файл в /tmp: повторный запуск не перетрёт
+          # файл, который сейчас читает параллельный (или ручной) деплой.
+          REMOTE_JAR="/tmp/family-budget-app-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jar"
+          # Убираем файл при любом исходе, чтобы /tmp не забивался 55-МБ jar-ами.
+          cleanup_remote() {
+            "$SSH" "$SSH_USER@$SSH_HOST" "rm -f '$REMOTE_JAR'" >/dev/null 2>&1 || true
+          }
+          trap cleanup_remote EXIT
+
           if ! "$SSH" "$SSH_USER@$SSH_HOST" true 2>/dev/null; then
             echo "::error::Нет доступа по SSH: проверьте SSH_HOST, SSH_USER, SSH_PORT, SSH_PRIVATE_KEY и SSH_KNOWN_HOSTS"
             exit 1
           fi
-
-          # Каждый деплой — свой файл в /tmp: повторный запуск не перетрёт
-          # файл, который сейчас читает параллельный (или ручной) деплой.
-          REMOTE_JAR="/tmp/family-budget-app-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.jar"
 
           scp -P "$PORT" -i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             dist/app.jar "$SSH_USER@$SSH_HOST:$REMOTE_JAR"
 
           # Скрипт сам раскладывает релиз, переключает симлинк, ждёт health
           # и откатывается на предыдущий релиз при неудаче.
-          "$SSH" "$SSH_USER@$SSH_HOST" \
-            "sudo -n family-budget-deploy '$REMOTE_JAR' && rm -f '$REMOTE_JAR'"
+          "$SSH" "$SSH_USER@$SSH_HOST" "sudo -n family-budget-deploy '$REMOTE_JAR'"
 
       - name: 'Проверить прод снаружи'
         env:
