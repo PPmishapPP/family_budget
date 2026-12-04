@@ -9,6 +9,10 @@ allprojects {
 
     repositories {
         mavenLocal()
+        // Зеркало Maven Central: см. комментарий в settings.gradle.
+        // Прямой mavenCentral() оставлен как запасной путь (429 от него и
+        // был причиной падения CI).
+        maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
         mavenCentral()
     }
 

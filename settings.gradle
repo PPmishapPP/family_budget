@@ -1,2 +1,18 @@
+pluginManagement {
+    // Зеркало Maven Central.
+    //
+    // GitHub Actions ходит с общих IP-пулов, и Maven Central режет такие
+    // запросы по rate-limit (HTTP 429): сборка падала на "Could not resolve
+    // org.springframework.boot:spring-boot-buildpack-platform". Зеркало Google
+    // отдаёт те же артефакты (SHA-1 совпадают), но без этого ограничения.
+    // mavenCentral() и gradlePluginPortal() оставлены ниже как запасной путь —
+    // если зеркало недоступно, сборка не встанет.
+    repositories {
+        maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
 rootProject.name = 'family_budget'
 include 'bot'
