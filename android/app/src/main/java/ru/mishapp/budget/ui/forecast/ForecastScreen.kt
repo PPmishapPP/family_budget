@@ -1,7 +1,6 @@
 package ru.mishapp.budget.ui.forecast
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,8 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -26,9 +23,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -51,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import ru.mishapp.budget.ui.components.DateField
 import ru.mishapp.budget.ui.components.EmptyState
 import ru.mishapp.budget.ui.components.ErrorState
 import ru.mishapp.budget.util.formatDate
@@ -88,21 +84,17 @@ fun ForecastScreen(
 
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                DateField(
                     value = formatDate(state.toDate),
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Считать до") },
+                    label = "Считать до",
+                    onClick = { showPicker = true },
                     isError = !state.dateValid,
                     supportingText = if (!state.dateValid) {
                         { Text("От завтрашнего дня до +3 лет") }
                     } else {
                         null
                     },
-                    leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { showPicker = true },
+                    modifier = Modifier.weight(1f),
                 )
             }
 

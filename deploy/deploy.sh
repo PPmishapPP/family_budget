@@ -41,9 +41,12 @@ switch_to() {
 }
 
 wait_healthy() {
-    local attempt
+    local attempt body
     for attempt in $(seq 1 45); do
-        if curl -fsS --max-time 3 "$HEALTH_URL" 2>/dev/null | grep -q '"status":"UP"'; then
+        # Без конвейера: при set -o pipefail grep -q может завершиться раньше
+        # curl, curl получит SIGPIPE, и здоровый релиз был бы откачен как упавший.
+        body="$(curl -fsS --max-time 3 "$HEALTH_URL" 2>/dev/null || true)"
+        if [[ "$body" == *'"status":"UP"'* ]]; then
             return 0
         fi
         if ! systemctl is-active --quiet "$APP_NAME" && [[ $attempt -gt 3 ]]; then

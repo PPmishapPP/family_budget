@@ -3,10 +3,10 @@
 Целевая схема на сервере `mishapp.ru` (1 vCPU, 1 ГБ RAM):
 
 ```text
-GitHub Actions / локальная сборка
+GitHub Actions (после зелёного CI на master) / локальная сборка
   └─ app.jar (~30 МБ)
-       └─ scp → /opt/family-budget/incoming/app.jar
-            └─ family-budget-deploy: релиз + симлинк + systemd + health-check
+       └─ scp → /tmp/family-budget-app-<run>.jar
+            └─ sudo family-budget-deploy: релиз + симлинк + systemd + health-check
 Nginx (443, TLS) → 127.0.0.1:8080 (Spring Boot: SPA + /api)
 PostgreSQL 17 (127.0.0.1:5432)
 ```
@@ -73,26 +73,87 @@ docker compose -f /root/family_budget/docker/docker-compose.yml down   # без 
 
 ## 3. Первый деплой
 
-### Вариант A. GitHub Actions
+### Вариант A. GitHub Actions (автодеплой)
+
+Автодеплой устроен так:
+
+```text
+push в master
+  └─ CI: Android (тесты + подписанный APK) → SPA (lint/typecheck/tests/build)
+       → backend: тесты + bootJar → проверка содержимого jar
+       └─ если CI зелёный ──> Deploy (workflow_run):
+            скачивает ровно тот app.jar, что проверил CI
+            └─ scp на сервер → family-budget-deploy → health-check → проверка
+               домена и /download/family-budget.apk снаружи
+```
+
+- Деплой запускается **только после успешного CI на `master`**. Красный CI прод
+  не трогает, деплоится тот же артефакт, который прошёл тесты (без пересборки).
+- Ручной запуск (**Deploy → Run workflow**) остался как аварийная кнопка: можно
+  указать любую ветку/тег/SHA, тогда jar собирается заново.
+- `concurrency: production` не даёт двум деплоям идти одновременно; новый ждёт
+  завершения текущего.
 
 В настройках репозитория добавьте секреты:
 
 | Секрет | Значение |
 |---|---|
 | `SSH_HOST` | `mishapp.ru` |
-| `SSH_USER` | `root` |
+| `SSH_USER` | `deploy` — отдельный пользователь только для деплоя |
 | `SSH_PORT` | `22` (можно не задавать) |
-| `SSH_PRIVATE_KEY` | приватный ключ, которым вы ходите на сервер |
+| `SSH_PRIVATE_KEY` | приватный ключ **без пароля**; публичная часть лежит в `/home/deploy/.ssh/authorized_keys` |
+| `SSH_KNOWN_HOSTS` | необязательно: вывод `ssh-keyscan -p 22 mishapp.ru`; если не задан — ключ хоста снимается при деплое |
 | `ANDROID_KEYSTORE_BASE64` | `base64 -w0 family-budget-release.jks` |
 | `ANDROID_KEYSTORE_PASSWORD` | пароль хранилища |
 | `ANDROID_KEY_ALIAS` | alias ключа |
 | `ANDROID_KEY_PASSWORD` | пароль ключа |
 
-Android-секреты обязательны: workflow **Deploy** отдельной job собирает
-подписанный release APK и упаковывает его в `app.jar`. Без них деплой
-завершится ошибкой, чтобы на сайте не оказалось битой ссылки.
+Android-секреты обязательны: CI собирает подписанный release APK, а Deploy
+отказывается выкатывать jar без `static/download/family-budget.apk` — чтобы на
+сайте не оказалось битой ссылки.
 
-Затем запустите workflow **Deploy** (`workflow_dispatch`) для нужной ветки.
+Необязательная переменная репозитория `PUBLIC_URL` (Settings → Variables) —
+адрес для проверки после деплоя, по умолчанию `https://mishapp.ru`.
+
+#### Права на сервере: отдельный пользователь `deploy`
+
+CI **не** использует личный ключ администратора. Деплой ходит по SSH
+пользователем `deploy`, у которого нет ни оболочки для интерактивной работы с
+правами root, ни широкого sudo — только одна команда:
+
+```text
+/etc/sudoers.d/family-budget-deploy
+deploy ALL=(root) NOPASSWD: /usr/local/bin/family-budget-deploy
+```
+
+Ключ в `authorized_keys` записан с префиксом `restrict` (без PTY, агента и
+port-forwarding) — для `scp` + одной команды этого достаточно.
+
+Создать всё это на сервере:
+
+```bash
+# 1. сгенерировать ключ (один раз, локально, без пароля)
+ssh-keygen -t ed25519 -f ~/.ssh/family-budget-deploy -N '' \
+  -C 'github-actions-deploy@family_budget'
+
+# 2. создать пользователя, положить ключ и sudoers-правило
+scp ~/.ssh/family-budget-deploy.pub root@mishapp.ru:/root/deploy-key.pub
+ssh root@mishapp.ru \
+  'DEPLOY_PUBKEY_FILE=/root/deploy-key.pub bash /root/family_budget-deploy/install-server.sh'
+
+# 3. проверить
+ssh -i ~/.ssh/family-budget-deploy deploy@mishapp.ru 'id -un && sudo -n -l'
+```
+
+Приватный ключ (`~/.ssh/family-budget-deploy`) идёт в секрет
+`SSH_PRIVATE_KEY`. Он не даёт доступа ни к чему, кроме деплоя: `sudo` ограничен
+одним скриптом, `restrict` отключает PTY, агент и проброс портов. Вход по паролю
+в системе включён глобально (`PasswordAuthentication yes`), но у `deploy` пароль
+не задан, поэтому войти по нему нельзя; логин возможен только по этому ключу.
+
+Ротация ключа: удалить старую строку из `/home/deploy/.ssh/authorized_keys`,
+запустить `install-server.sh` с новым `DEPLOY_PUBKEY_FILE`, обновить секрет.
+Личный ключ администратора при этом не меняется.
 
 ### Вариант B. Локально (Windows, с APK)
 
@@ -111,13 +172,14 @@ $env:ANDROID_KEY_PASSWORD='<пароль>'
 cd web; npm ci; npm run build; cd ..
 .\gradlew.bat :bot:bootJar -PskipWebBuild -x test --console=plain
 
-scp -C bot\build\libs\app.jar root@mishapp.ru:/opt/family-budget/incoming/app.jar
-ssh root@mishapp.ru "family-budget-deploy /opt/family-budget/incoming/app.jar"
+scp -C bot\build\libs\app.jar root@mishapp.ru:/tmp/family-budget-app.jar
+ssh root@mishapp.ru "family-budget-deploy /tmp/family-budget-app.jar"
 ```
 
-Обязательно проверьте, что APK попал в jar: при отсутствии keystore сборка не
-падает, а молча кладёт в jar неподписанный/старый APK — тогда
-`/download/family-budget.apk` отдаёт 404.
+Обязательно проверьте, что APK попал в jar: если при сборке не нашёлся
+keystore, задача не падает, а оставляет jar без подписанного APK — тогда
+`/download/family-budget.apk` отдаёт 404. (CI и Deploy такой jar не пропустят:
+у них есть проверка содержимого.)
 
 ```powershell
 & "$env:JAVA_HOME\bin\jar.exe" tf bot\build\libs\app.jar | Select-String 'download/'
@@ -152,6 +214,10 @@ curl -sI https://mishapp.ru/download/family-budget.apk | head -1
 ls -1dt /opt/family-budget/releases/*
 readlink -f /opt/family-budget/current
 ```
+
+Прогоны деплоя — в GitHub: **Actions → Deploy**. Каждый запуск проверяет
+снаружи, что `https://mishapp.ru/` и `/download/family-budget.apk` отвечают 200;
+если домен не поднялся, job падает (на сервере при этом сработал откат).
 
 Ручной откат:
 

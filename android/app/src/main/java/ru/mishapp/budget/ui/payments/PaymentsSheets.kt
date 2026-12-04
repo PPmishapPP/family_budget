@@ -52,6 +52,7 @@ import ru.mishapp.budget.domain.PaymentDirection
 import ru.mishapp.budget.domain.PaymentRule
 import ru.mishapp.budget.domain.RuleInput
 import ru.mishapp.budget.domain.RuleType
+import ru.mishapp.budget.ui.components.DateField
 import ru.mishapp.budget.util.formatDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -190,24 +191,18 @@ fun RuleEditorSheet(
             Spacer(Modifier.height(16.dp))
 
             Row(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
+                DateField(
                     value = formatDate(nextDay),
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Следующий платёж") },
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickableRow { showNextPicker = true },
+                    label = "Следующий платёж",
+                    onClick = { showNextPicker = true },
+                    modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(12.dp))
-                OutlinedTextField(
+                DateField(
                     value = endDate?.let(::formatDate) ?: "Без ограничения",
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Окончание") },
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickableRow { showEndPicker = true },
+                    label = "Окончание",
+                    onClick = { showEndPicker = true },
+                    modifier = Modifier.weight(1f),
                 )
             }
             if (endDate != null) {
